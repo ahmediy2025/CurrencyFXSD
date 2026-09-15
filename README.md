@@ -1,4 +1,4 @@
-# CurrencyFX
+# Currency FX SD
 Live Currency Converter with 160+ world currencies &amp; search modal 
 Currency Converter Application Walkthrough
 A modern, responsive, and feature-complete Currency Converter web application built with React, Vite, Tailwind CSS, and Chart.js.
