@@ -30,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -37,18 +38,32 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
-/** [usdRate] is units of this currency per 1 USD. Placeholder values; replace with a live rates source. */
-data class Currency(val code: String, val name: String, val usdRate: Double)
+data class Currency(val code: String, val name: String)
 
 val currencies = listOf(
-    Currency("USD", "US dollar", 1.0),
-    Currency("EUR", "Euro", 0.9205),
-    Currency("GBP", "Pound sterling", 0.7862),
-    Currency("JPY", "Japanese yen", 149.52),
-    Currency("AED", "UAE dirham", 3.6725),
+    Currency("USD", "US dollar"),
+    Currency("EUR", "Euro"),
+    Currency("GBP", "Pound sterling"),
+    Currency("JPY", "Japanese yen"),
 )
+
+/** Used when live rates can't be fetched. Units per 1 USD. */
+val sampleRates = mapOf(
+    "USD" to 1.0,
+    "EUR" to 0.9205,
+    "GBP" to 0.7862,
+    "JPY" to 149.52,
+)
+
+sealed interface RatesState {
+    data object Loading : RatesState
+    data class Live(val rates: Map<String, Double>, val date: String) : RatesState
+    data object Offline : RatesState
+}
 
 private val Muted = Color(0xFF5C5B57)
 private val Teal = Color(0xFF0F766E)
@@ -73,6 +88,19 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun CurrencyFxApp() {
     var tab by remember { mutableIntStateOf(0) }
+    val ratesState by produceState<RatesState>(RatesState.Loading) {
+        value = withContext(Dispatchers.IO) {
+            runCatching { RatesApi.fetch(currencies.map { it.code }) }
+                .fold(
+                    onSuccess = { RatesState.Live(it.rates, it.date) },
+                    onFailure = { RatesState.Offline },
+                )
+        }
+    }
+
+    // Use live rates when available; sample rates while loading or offline.
+    val rates = (ratesState as? RatesState.Live)?.rates ?: sampleRates
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
@@ -93,21 +121,32 @@ fun CurrencyFxApp() {
         },
     ) { padding ->
         Box(Modifier.padding(padding)) {
-            if (tab == 0) ConverterScreen() else RatesScreen()
+            if (tab == 0) {
+                ConverterScreen(rates = rates, status = ratesState)
+            } else {
+                RatesScreen(rates = rates, status = ratesState)
+            }
         }
     }
 }
 
+/** One line describing where the rates came from. */
+fun statusText(state: RatesState): String = when (state) {
+    RatesState.Loading -> "Loading live rates…"
+    is RatesState.Live -> "Live rates, ECB date ${state.date}"
+    RatesState.Offline -> "Offline: showing sample rates"
+}
+
 @Composable
-fun ConverterScreen() {
+fun ConverterScreen(rates: Map<String, Double>, status: RatesState) {
     var amountText by remember { mutableStateOf("1000") }
     var fromCode by remember { mutableStateOf("USD") }
     var toCode by remember { mutableStateOf("EUR") }
 
-    val from = currencies.first { it.code == fromCode }
-    val to = currencies.first { it.code == toCode }
+    val fromRate = rates[fromCode] ?: 1.0
+    val toRate = rates[toCode] ?: 1.0
     val amount = amountText.toDoubleOrNull() ?: 0.0
-    val rate = to.usdRate / from.usdRate
+    val rate = toRate / fromRate
     val result = amount * rate
 
     Column(
@@ -151,6 +190,7 @@ fun ConverterScreen() {
             String.format(Locale.US, "1 %s = %.4f %s", fromCode, rate, toCode),
             color = Muted,
         )
+        Text(statusText(status), fontSize = 12.sp, color = Muted)
     }
 }
 
@@ -174,7 +214,7 @@ fun CodePicker(label: String, selected: String, onSelect: (String) -> Unit) {
 }
 
 @Composable
-fun RatesScreen() {
+fun RatesScreen(rates: Map<String, Double>, status: RatesState) {
     Column(
         Modifier
             .fillMaxSize()
@@ -183,6 +223,7 @@ fun RatesScreen() {
     ) {
         Text("Live rates", fontSize = 28.sp, fontWeight = FontWeight.Bold)
         Text("Base currency: USD", color = Muted)
+        Text(statusText(status), fontSize = 12.sp, color = Muted)
 
         Card(
             shape = RoundedCornerShape(20.dp),
@@ -201,7 +242,7 @@ fun RatesScreen() {
                             Text(c.code, fontWeight = FontWeight.SemiBold)
                             Text(c.name, fontSize = 13.sp, color = Muted)
                         }
-                        Text(String.format(Locale.US, "%.4f", c.usdRate))
+                        Text(String.format(Locale.US, "%.4f", rates[c.code] ?: 0.0))
                     }
                     HorizontalDivider()
                 }
